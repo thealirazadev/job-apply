@@ -1,0 +1,43 @@
+# A fictional candidate. Every CV line the team writes must cite facts from this file.
+name = "Sam Rivera"
+headline = "Backend engineer: Python, APIs, data pipelines"
+email = "sam.rivera@example.com"
+location = "Remote (UTC+1)"
+links = ["https://github.com/example"]
+skills = ["Python", "FastAPI", "PostgreSQL", "Redis", "Docker", "AWS", "pytest", "Celery"]
+
+[[roles]]
+id = "northwind"
+employer = "Northwind Logistics"
+title = "Senior Backend Engineer"
+start = "2022-03"
+location = "Remote"
+bullets = [
+  "Built a FastAPI service that prices 40,000 shipments a day, replacing a nightly batch job",
+  "Cut p95 API latency from 900 ms to 180 ms by adding Redis caching and fixing N+1 queries",
+  "Led the move from cron scripts to Celery workers with retries and dead-letter queues",
+  "Mentored three junior engineers through code review and pairing",
+]
+
+[[roles]]
+id = "brightcart"
+employer = "BrightCart"
+title = "Backend Engineer"
+start = "2019-06"
+end = "2022-02"
+bullets = [
+  "Owned the order and payment webhooks for a store doing 2M orders a year",
+  "Wrote the pytest suite for the checkout service, taking coverage from 35% to 85%",
+  "Containerised five services with Docker and moved them to AWS ECS",
+]
+
+[[projects]]
+id = "queuewatch"
+name = "queuewatch"
+description = "Open-source dashboard for Celery queue depth and task failures"
+
+[[education]]
+id = "bsc"
+school = "University of Lisbon"
+degree = "BSc Computer Science"
+year = 2019

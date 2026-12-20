@@ -1,0 +1,107 @@
+"""The candidate's real history. Every line of a tailored CV must trace back to a fact here.
+
+Facts get stable ids so the model can cite them: ``acme.1`` is the first bullet under the
+``acme`` role, ``skill:python`` a skill, ``proj:ledger`` a project, ``edu:uet`` a degree.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from datetime import date
+from pathlib import Path
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class Role(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9-]+$")
+    employer: str
+    title: str
+    start: str = Field(pattern=r"^\d{4}-\d{2}$")
+    end: str | None = Field(None, pattern=r"^\d{4}-\d{2}$", description="None while current")
+    location: str | None = None
+    bullets: list[str]
+
+
+class Project(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9-]+$")
+    name: str
+    description: str
+    url: str | None = None
+
+
+class Education(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9-]+$")
+    school: str
+    degree: str
+    year: int
+
+
+class Profile(BaseModel):
+    name: str
+    headline: str
+    email: str
+    location: str
+    links: list[str] = Field(default_factory=list)
+    skills: list[str]
+    roles: list[Role]
+    projects: list[Project] = Field(default_factory=list)
+    education: list[Education] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> Profile:
+        ids = (
+            [r.id for r in self.roles]
+            + [p.id for p in self.projects]
+            + [e.id for e in self.education]
+        )
+        if len(ids) != len(set(ids)):
+            raise ValueError("role, project and education ids must be unique")
+        return self
+
+    @classmethod
+    def load(cls, path: str | Path) -> Profile:
+        return cls.model_validate(tomllib.loads(Path(path).read_text(encoding="utf-8")))
+
+    def facts(self) -> dict[str, str]:
+        """Every citable fact, by id."""
+        facts: dict[str, str] = {}
+        for role in self.roles:
+            span = f"{role.start} to {role.end or 'present'}"
+            facts[role.id] = f"{role.title} at {role.employer}, {span}"
+            for number, bullet in enumerate(role.bullets, 1):
+                facts[f"{role.id}.{number}"] = bullet
+        for skill in self.skills:
+            facts[f"skill:{slug(skill)}"] = skill
+        for project in self.projects:
+            facts[f"proj:{project.id}"] = f"{project.name}: {project.description}"
+        for edu in self.education:
+            facts[f"edu:{edu.id}"] = f"{edu.degree}, {edu.school}, {edu.year}"
+        return facts
+
+    def years_of_experience(self, today: date | None = None) -> int:
+        today = today or date.today()
+        months = 0
+        for role in self.roles:
+            start = date.fromisoformat(f"{role.start}-01")
+            end = date.fromisoformat(f"{role.end}-01") if role.end else today
+            months += max(0, (end.year - start.year) * 12 + end.month - start.month)
+        return months // 12
+
+    def corpus(self) -> str:
+        """All profile text, for checking that a claimed term or number is really there."""
+        return "\n".join(
+            [
+                self.name,
+                self.headline,
+                self.location,
+                *self.facts().values(),
+                *(r.employer for r in self.roles),
+                *(r.title for r in self.roles),
+            ]
+        )
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")

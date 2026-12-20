@@ -1,0 +1,18 @@
+[
+  {
+    "id": "acme-backend",
+    "company": "Acme Freight",
+    "title": "Senior Python Engineer",
+    "location": "Remote, Europe",
+    "url": "https://jobs.example.com/acme/backend",
+    "description": "You will build Python APIs (FastAPI preferred) for our pricing platform. Must have: 4+ years of Python, PostgreSQL, production experience with async task queues. Nice to have: AWS, mentoring."
+  },
+  {
+    "id": "orbit-ml",
+    "company": "Orbit AI",
+    "title": "Machine Learning Engineer",
+    "location": "London",
+    "url": "https://jobs.example.com/orbit/ml",
+    "description": "Train and deploy deep learning models with PyTorch and Kubernetes. Must have: 3+ years of ML research, published papers, CUDA."
+  }
+]
