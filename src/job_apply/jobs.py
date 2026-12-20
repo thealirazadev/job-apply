@@ -1,7 +1,8 @@
-"""Job postings from public job-board APIs (Greenhouse, Lever) or a JSON file.
+"""Job postings from public job-board APIs (Greenhouse, Lever, Ashby) or a JSON file.
 
-Both boards publish these endpoints for exactly this use: listing a company's open roles. We read
-postings only; applying happens through the company's own process (see ``submit.py``).
+All three boards publish these endpoints for exactly this use: listing a company's open roles,
+with no key. We read postings only; applying happens through the company's own process (see
+``submit.py``). Rate limits and server errors are retried with backoff; Lever is paged.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel
+
+from teamcore.http import request
 
 _TAGS = re.compile(r"<[^>]+>")
 
@@ -47,8 +50,9 @@ class GreenhouseBoard:
 
     async def jobs(self) -> list[Job]:
         url = f"https://boards-api.greenhouse.io/v1/boards/{self.board}/jobs"
-        response = await self._client.get(url, params={"content": "true"})
-        response.raise_for_status()
+        response = await request(
+            self._client, "GET", url, service="greenhouse", params={"content": "true"}
+        )
         return [
             Job(
                 id=f"gh-{self.board}-{raw['id']}",
@@ -63,15 +67,28 @@ class GreenhouseBoard:
 
 
 class LeverBoard:
-    def __init__(self, company: str, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self, company: str, client: httpx.AsyncClient | None = None, page_size: int = 100
+    ) -> None:
         self.company = company
         self._client = client or httpx.AsyncClient(timeout=20)
+        self.page_size = page_size
 
     async def jobs(self) -> list[Job]:
         url = f"https://api.lever.co/v0/postings/{self.company}"
-        response = await self._client.get(url, params={"mode": "json"})
-        response.raise_for_status()
-        postings: list[dict[str, Any]] = response.json()
+        postings: list[dict[str, Any]] = []
+        while True:
+            response = await request(
+                self._client,
+                "GET",
+                url,
+                service="lever",
+                params={"mode": "json", "skip": len(postings), "limit": self.page_size},
+            )
+            page = response.json()
+            postings += page
+            if len(page) < self.page_size:
+                break
         return [
             Job(
                 id=f"lever-{self.company}-{raw['id']}",
@@ -89,6 +106,30 @@ class LeverBoard:
                 ),
             )
             for raw in postings
+        ]
+
+
+class AshbyBoard:
+    def __init__(self, board: str, client: httpx.AsyncClient | None = None) -> None:
+        self.board = board
+        self._client = client or httpx.AsyncClient(timeout=20)
+
+    async def jobs(self) -> list[Job]:
+        url = f"https://api.ashbyhq.com/posting-api/job-board/{self.board}"
+        response = await request(self._client, "GET", url, service="ashby")
+        return [
+            Job(
+                id=f"ashby-{self.board}-{raw['id']}",
+                company=self.board,
+                title=raw.get("title", ""),
+                location=raw.get("location") or "",
+                url=raw.get("jobUrl") or raw.get("applyUrl") or "",
+                description=strip_html(
+                    raw.get("descriptionPlain") or raw.get("descriptionHtml") or ""
+                ),
+            )
+            for raw in response.json().get("jobs", [])
+            if raw.get("isListed", True)
         ]
 
 

@@ -1,7 +1,8 @@
-"""``job-apply run|review|approve|reject|submit|status|eval``.
+"""The ``job-apply`` command line: run, review, approve, reject, submit, status, serve, eval.
 
-Environment: ``LLM_*`` for the model, ``JOBS_DB`` (default var/jobs.db). ``submit --email`` also
-needs ``SMTP_HOST``, ``SMTP_PORT``, ``SMTP_USERNAME`` and ``SMTP_PASSWORD``.
+Environment (see .env.example): ``LLM_*`` for the model; ``DATABASE_URL`` (Postgres) or
+``JOBS_DB`` (SQLite file, default var/jobs.db); ``SMTP_*`` for ``submit --email``; ``APPROVERS``
+and ``JOBS_API_TOKEN`` for ``serve``.
 """
 
 from __future__ import annotations
@@ -13,13 +14,16 @@ import os
 import sys
 from pathlib import Path
 
-from teamcore import ApprovalStatus, ApprovalStore, JSONLExporter, LLMSettings, Tracer
+from teamcore import ApprovalStatus, ApprovalStore, JSONLExporter, LLMSettings, Tracer, configure
 
-from .jobs import GreenhouseBoard, JobSource, JSONJobs, LeverBoard
+from . import settings
+from .jobs import AshbyBoard, GreenhouseBoard, JobSource, JSONJobs, LeverBoard
 from .pipeline import Application, JobTeam
 from .profile import Profile
-from .submit import EmailSubmitter, PacketExporter, Submitter, submit_approved
+from .submit import PacketExporter, Submitter, submit_approved
 from .tracker import Tracker
+
+VAR = Path(os.environ.get("JOBS_VAR_DIR", "var"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--jobs", type=Path, help="JSON file of postings")
     source.add_argument("--greenhouse", help="Greenhouse board token")
     source.add_argument("--lever", help="Lever company name")
+    source.add_argument("--ashby", help="Ashby job board name")
     run.add_argument("--min-fit", type=int, default=60)
     run.add_argument("--limit", type=int, default=5, help="stop after this many packages")
     sub.add_parser("review", help="show packages waiting for approval")
@@ -43,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("profile", type=Path)
     submit.add_argument("--email", action="store_true", help="email roles that list an address")
     sub.add_parser("status", help="application history")
+    serve = sub.add_parser("serve", help="review screen and read API")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--workers", type=int, default=1)
     sub.add_parser("eval", help="run the offline eval set")
     args = parser.parse_args(argv)
 
@@ -56,9 +65,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL {failure}", file=sys.stderr)
         return 1 if failures else 0
 
-    db = Path(os.environ.get("JOBS_DB", "var/jobs.db"))
-    tracker, approvals = Tracker(db), ApprovalStore(db.with_name("approvals.db"))
-    tracer = Tracer(JSONLExporter(db.with_name("traces.jsonl")), service="job-apply")
+    if args.command == "serve":
+        import uvicorn
+
+        uvicorn.run(
+            "job_apply.api:app_from_env",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            workers=args.workers,
+            proxy_headers=True,
+        )
+        return 0
+
+    configure("job-apply")
+    engine = settings.engine()
+    tracker, approvals = Tracker(engine), ApprovalStore(engine)
+    VAR.mkdir(parents=True, exist_ok=True)
+    tracer = Tracer(JSONLExporter(VAR / "traces.jsonl"), service="job-apply")
     try:
         if args.command == "run":
             team = JobTeam(
@@ -74,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
                 src = JSONJobs(args.jobs)
             elif args.greenhouse:
                 src = GreenhouseBoard(args.greenhouse)
+            elif args.ashby:
+                src = AshbyBoard(args.ashby)
             else:
                 src = LeverBoard(args.lever)
             jobs = asyncio.run(src.jobs())
@@ -94,15 +120,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"{args.command}d {args.request_id}")
         elif args.command == "submit":
-            submitter: Submitter = PacketExporter(db.with_name("applications"))
+            profile = Profile.load(args.profile)
+            submitter: Submitter = PacketExporter(VAR / "applications", profile.name)
             if args.email:
-                submitter = EmailSubmitter(
-                    Profile.load(args.profile),
-                    os.environ["SMTP_HOST"],
-                    int(os.environ.get("SMTP_PORT", "587")),
-                    os.environ["SMTP_USERNAME"],
-                    os.environ["SMTP_PASSWORD"],
-                )
+                submitter = settings.email_submitter(profile)
             outcome = submit_approved(approvals, tracker, submitter, tracer)
             for request_id, where in outcome.submitted.items():
                 print(f"submitted {request_id}: {where}")
@@ -114,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         tracker.close()
         approvals.close()
+        engine.dispose()
 
 
 if __name__ == "__main__":

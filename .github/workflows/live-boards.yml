@@ -1,0 +1,26 @@
+name: live job boards
+
+# Reads real Greenhouse, Lever and Ashby boards once a week, so a change in their public APIs
+# shows up here before it shows up in a run. Set the repository variables LIVE_GREENHOUSE_BOARD,
+# LIVE_LEVER_COMPANY and LIVE_ASHBY_BOARD to boards you care about; unset ones are skipped.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LIVE_GREENHOUSE_BOARD: ${{ vars.LIVE_GREENHOUSE_BOARD }}
+      LIVE_LEVER_COMPANY: ${{ vars.LIVE_LEVER_COMPANY }}
+      LIVE_ASHBY_BOARD: ${{ vars.LIVE_ASHBY_BOARD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen --python 3.12
+      - run: uv run pytest tests/test_production.py -k live_board -rs --no-cov -p no:cacheprovider

@@ -5,6 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from sqlalchemy import text
 
 from job_apply import cli
 from job_apply.documents import (
@@ -174,9 +175,12 @@ async def test_tampered_package_is_held(profile: Profile, stores, tmp_path: Path
     prepared = await team.prepare(acme())
     assert prepared.approval_id
     approvals.decide(prepared.approval_id, approved=True, by="sam")
-    approvals._conn.execute(
-        "UPDATE approvals SET payload = json_set(payload, '$.cv_markdown', 'Led 900 people')"
-    )
+    payload = {**approvals.get(prepared.approval_id).payload, "cv_markdown": "Led 900 people"}
+    with approvals.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE approvals SET payload = :p WHERE id = :id"),
+            {"p": json.dumps(payload), "id": prepared.approval_id},
+        )
     report = submit_approved(approvals, tracker, PacketExporter(tmp_path))
     assert "different payload" in report.held[prepared.approval_id]
     assert not tracker.submitted("acme-backend")
@@ -251,6 +255,8 @@ def test_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("JOBS_DB", str(tmp_path / "jobs.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(cli, "VAR", tmp_path)
     mock = case("ready-first-time")["input"]["mock"]
     from teamcore import LLMSettings
 
@@ -271,7 +277,7 @@ def test_cli(
     assert cli.main(["submit", str(PROFILE)]) == 0
     assert cli.main(["status"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["status"] == "submitted"
-    with ApprovalStore(tmp_path / "approvals.db") as approvals:
+    with ApprovalStore(tmp_path / "jobs.db") as approvals:
         pending = approvals.list_requests("job_application", ApprovalStatus.APPROVED)
         assert pending[0].consumed_at is not None
     assert cli.main(["eval"]) == 0

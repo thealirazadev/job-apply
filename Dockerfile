@@ -8,6 +8,12 @@ COPY . .
 RUN uv sync --frozen --no-dev
 
 FROM python:3.12-slim
+# DejaVu Sans gives the PDF CV and cover letter full Unicode (names in any Latin, Greek or
+# Cyrillic script, typographic punctuation).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+ENV JOBS_PDF_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 # Runtime state (SQLite, traces) goes to /app/var; mount a volume there to keep it.

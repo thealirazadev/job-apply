@@ -13,29 +13,49 @@ import smtplib
 import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
-from teamcore import ApprovalStatus, ApprovalStore, NotApproved, Tracer
+from teamcore import ApprovalStatus, ApprovalStore, NotApproved, Tracer, metrics_
 
+from .pdf import letter_pdf, markdown_pdf
 from .pipeline import Application
 from .profile import Profile, slug
 from .tracker import Tracker
+
+Security = Literal["starttls", "ssl", "none"]
 
 
 class Submitter(Protocol):
     def submit(self, application: Application) -> str: ...
 
 
+def documents(application: Application, author: str) -> dict[str, bytes]:
+    """The approved CV and cover letter as PDF files, rendered from the approved text."""
+    role = f"{application.title} at {application.company}"
+    return {
+        "cv.pdf": markdown_pdf(application.cv_markdown, title=f"CV: {role}", author=author),
+        "cover-letter.pdf": letter_pdf(
+            application.cover_letter, title=f"Cover letter: {role}", author=author
+        ),
+    }
+
+
 class PacketExporter:
-    def __init__(self, path: str | Path) -> None:
+    """Writes the approved packet (PDF and Markdown versions, and the job link) to a folder."""
+
+    def __init__(self, path: str | Path, author: str = "") -> None:
         self.path = Path(path)
+        self.author = author
 
     def submit(self, application: Application) -> str:
         folder = self.path / slug(f"{application.company}-{application.job_id}")
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "cv.md").write_text(application.cv_markdown, encoding="utf-8")
         (folder / "cover-letter.md").write_text(application.cover_letter, encoding="utf-8")
+        for name, data in documents(application, self.author).items():
+            (folder / name).write_bytes(data)
         (folder / "job.json").write_text(
             json.dumps(
                 {
@@ -51,32 +71,61 @@ class PacketExporter:
 
 
 class EmailSubmitter:
+    """Emails the application to roles that list an address: the letter as the body, the CV and
+    letter as PDF attachments. ``starttls`` (587) and ``ssl`` (465) verify the certificate."""
+
     def __init__(
-        self, profile: Profile, host: str, port: int, username: str, password: str
+        self,
+        profile: Profile,
+        host: str,
+        port: int = 587,
+        username: str | None = None,
+        password: str | None = None,
+        *,
+        security: Security = "starttls",
+        timeout: float = 30,
+        context: ssl.SSLContext | None = None,
     ) -> None:
+        if security not in ("starttls", "ssl", "none"):
+            raise ValueError(f"unknown SMTP security {security!r}")
         self.profile = profile
         self.host, self.port, self.username, self.password = host, port, username, password
+        self.security, self.timeout = security, timeout
+        self.context = context or ssl.create_default_context()
 
     def message(self, application: Application) -> EmailMessage:
         if not application.apply_email:
             raise ValueError(f"{application.job_id} has no application email")
         message = EmailMessage()
-        message["From"] = f"{self.profile.name} <{self.profile.email}>"
+        message["From"] = formataddr((self.profile.name, self.profile.email))
         message["To"] = application.apply_email
         message["Subject"] = f"Application: {application.title}"
+        message["Date"] = formatdate(localtime=False, usegmt=True)
+        message["Message-ID"] = make_msgid(domain=self.profile.email.rpartition("@")[2] or None)
         message.set_content(application.cover_letter)
-        message.add_attachment(
-            application.cv_markdown.encode(), maintype="text", subtype="markdown", filename="cv.md"
-        )
+        for name, data in documents(application, self.profile.name).items():
+            message.add_attachment(data, maintype="application", subtype="pdf", filename=name)
         return message
 
-    def submit(self, application: Application) -> str:  # pragma: no cover - needs a live server
+    def _connect(self) -> smtplib.SMTP:
+        if self.security == "ssl":
+            return smtplib.SMTP_SSL(
+                self.host, self.port, timeout=self.timeout, context=self.context
+            )
+        smtp = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
+        if self.security == "starttls":
+            smtp.starttls(context=self.context)
+        return smtp
+
+    def submit(self, application: Application) -> str:
         message = self.message(application)
-        with smtplib.SMTP(self.host, self.port, timeout=30) as smtp:
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.login(self.username, self.password)
-            smtp.send_message(message)
-        return f"emailed {application.apply_email}"
+        with self._connect() as smtp:
+            if self.username:
+                smtp.login(self.username, self.password or "")
+            refused = smtp.send_message(message)
+        if refused:
+            raise smtplib.SMTPRecipientsRefused(refused)
+        return f"emailed {application.apply_email} ({message['Message-ID']})"
 
 
 @dataclass
@@ -106,5 +155,10 @@ def submit_approved(
             if not tracker.mark_submitted(application.job_id):
                 report.held[request.id] = "already submitted"
                 continue
-            report.submitted[request.id] = submitter.submit(application)
+            # Marked before sending: a crash mid-send can lose one submission (re-approve it)
+            # but can never send the same application twice.
+            where = submitter.submit(application)
+            tracker.record_destination(application.job_id, where)
+            metrics_.event("application_submitted")
+            report.submitted[request.id] = where
     return report

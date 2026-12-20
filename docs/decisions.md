@@ -47,3 +47,29 @@ of invented experience without a second model call.
 Submitting through applicant-tracking web forms by automation breaks most of their terms and
 fails often. The team prepares and records a packet for the person to upload, or emails it where
 the posting asks for email. It submits once per job, enforced by the tracker.
+
+## Postgres for anything shared
+
+The tracker, the approval queue and the rate limits use SQLAlchemy Core: a SQLite file for one
+person on one machine, Postgres when the review screen and the scheduled `submit` run as separate
+processes. "Submit once" holds either way, because marking a job submitted is one conditional
+`UPDATE` that only one worker can win.
+
+## PDFs from the approved text
+
+Recruiters and careers pages expect PDFs, but a PDF is also a place where content could drift
+from what was reviewed. The PDFs are rendered at submit time from exactly the Markdown that was
+approved (and bound to the approval hash), using a deliberately small Markdown subset, so there
+is no second source of text to check.
+
+## Fonts degrade, they don't fail
+
+With a TrueType font configured the PDFs show any name or punctuation. Without one, the built-in
+font is used, typographic punctuation is mapped to plain characters and anything else becomes
+`?`. A slightly plainer PDF is better than a submission that crashes on someone's name.
+
+## Live boards on a schedule, not in CI
+
+The board parsers are tested against recorded responses on every push, so CI never depends on a
+third party being up. A separate weekly workflow reads real boards, so a change in one of their
+APIs is caught within a week rather than at the moment someone runs a search.
