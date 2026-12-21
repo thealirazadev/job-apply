@@ -4,8 +4,9 @@
   ``name:token`` pairs) and read each package exactly as it will be submitted (the job, the CV
   and the cover letter) before approving or rejecting it. ``/api/approvals`` offers the same
   decisions as JSON with a bearer token.
-* ``GET /applications`` lists the application history; it needs
-  ``Authorization: Bearer <JOBS_API_TOKEN>``.
+* ``GET /applications`` lists the application history, newest first, paged with ``limit``
+  (max 500) and ``offset``; it needs ``Authorization: Bearer <JOBS_API_TOKEN>``.
+* Requests are rate limited per client address, and failed sign-ins are throttled per address.
 * ``GET /healthz`` and ``GET /readyz`` need no token.
 
 Approving here submits nothing. ``job-apply submit`` does, once per job, through the same
@@ -18,18 +19,17 @@ import os
 from collections.abc import Iterable, Mapping
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query
 
 from teamcore import ApprovalStore, RateLimiter, SQLRateLimiter, configure, ping, secret
 from teamcore.web import (
+    AuthThrottle,
     Reviewers,
+    api_caller,
     approvals_router,
-    bearer_auth,
-    client_key,
-    harden,
     health_router,
     rate_limit,
-    single_token,
+    service_app,
 )
 
 from .settings import engine
@@ -45,21 +45,19 @@ def render_application(payload: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
     yield "Cover letter", str(payload.get("cover_letter", ""))
 
 
-async def _local() -> str:
-    return "local"
-
-
 def create_app(
     tracker: Tracker,
     approvals: ApprovalStore,
     reviewers: Reviewers,
     api_token: str | None,
     limiter: RateLimiter,
+    *,
+    throttle: AuthThrottle | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="job-apply", version="0.2.0")
-    harden(app)
+    app = service_app("job-apply", "0.3.0", closing=[tracker.engine])
     app.include_router(health_router({"database": lambda: ping(tracker.engine)}))
-    guard = [Depends(rate_limit(limiter, client_key))]
+    guard = [Depends(rate_limit(limiter))]
+    throttle = throttle or AuthThrottle()
     app.include_router(
         approvals_router(
             approvals,
@@ -67,14 +65,19 @@ def create_app(
             kinds=["job_application"],
             renderers={"job_application": render_application},
             title="Application approvals",
+            throttle=throttle,
         ),
         dependencies=guard,
     )
-    caller = bearer_auth(single_token(api_token)) if api_token else _local
+    caller = api_caller(api_token, throttle)
 
     @app.get("/applications", dependencies=guard)
-    async def history(_: Annotated[str, Depends(caller)]) -> list[dict[str, Any]]:
-        return tracker.all()
+    def history(  # a plain function: FastAPI runs it in the thread pool
+        _: Annotated[str, Depends(caller)],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> list[dict[str, Any]]:
+        return tracker.all(limit, offset)
 
     return app
 
@@ -96,4 +99,5 @@ def app_from_env() -> FastAPI:
         reviewers,
         token,
         SQLRateLimiter(shared, limit=limit),
+        throttle=AuthThrottle(SQLRateLimiter(shared, limit=10, window=300)),
     )

@@ -24,7 +24,7 @@ from job_apply.pipeline import Application, JobTeam
 from job_apply.profile import Profile
 from job_apply.submit import EmailSubmitter, PacketExporter, submit_approved
 from job_apply.tracker import Tracker
-from teamcore import ApprovalStatus, ApprovalStore, ScriptedLLM
+from teamcore import ApprovalStatus, ApprovalStore, ScriptedLLM, SMTPClient
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = [json.loads(line) for line in (ROOT / "evals" / "cases.jsonl").read_text().splitlines()]
@@ -147,6 +147,59 @@ async def test_run_skips_seen_and_stops_at_limit(profile: Profile, stores) -> No
     assert [p.job.id for p in second] == ["second"]
 
 
+async def test_jobs_are_prepared_concurrently_up_to_the_limit(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]
+    import asyncio
+
+    tracker, approvals = stores
+    mock = case("ready-first-time")["input"]["mock"]
+    llm = ScriptedLLM({k: list(v) * 3 for k, v in mock.items()})
+    active = peak = 0
+    original = llm.complete
+
+    async def slow(*args, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return await original(*args, **kwargs)
+
+    llm.complete = slow  # type: ignore[method-assign]
+    team = JobTeam(llm, profile, tracker, approvals, concurrency=2)
+    jobs = [acme().model_copy(update={"id": f"job-{i}"}) for i in range(3)]
+    prepared = await team.run(jobs, limit=2)
+    assert [p.job.id for p in prepared] == ["job-0", "job-1"] and peak == 2
+    with pytest.raises(ValueError):
+        JobTeam(llm, profile, tracker, approvals, concurrency=0)
+
+
+async def test_one_failed_submission_does_not_stop_the_rest(
+    profile: Profile, stores, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    tracker, approvals = stores
+    mock = case("ready-first-time")["input"]["mock"]
+    team = JobTeam(
+        ScriptedLLM({k: list(v) * 2 for k, v in mock.items()}), profile, tracker, approvals
+    )
+    first = await team.prepare(acme())
+    second = await team.prepare(acme().model_copy(update={"id": "other"}))
+    for prepared in (first, second):
+        assert prepared.approval_id
+        approvals.decide(prepared.approval_id, approved=True, by="sam")
+
+    class Flaky:
+        def submit(self, application: Application) -> str:
+            if application.job_id == "acme-backend":
+                raise ConnectionError("mail server down")
+            return "sent"
+
+    report = submit_approved(approvals, tracker, Flaky())
+    assert first.approval_id and second.approval_id
+    assert "mail server down" in report.failed[first.approval_id]
+    assert report.submitted == {second.approval_id: "sent"}
+    assert tracker.all(limit=1, offset=0)[0]["job_id"] in {"acme-backend", "other"}
+
+
 async def test_submit_once_and_only_when_approved(profile: Profile, stores, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     tracker, approvals = stores
     mock = case("ready-first-time")["input"]["mock"]
@@ -196,10 +249,10 @@ def test_email_submitter_message(profile: Profile) -> None:
         cv_markdown="# cv",
         cover_letter="Hello",
     )
-    message = EmailSubmitter(profile, "h", 587, "u", "p").message(app)
+    message = EmailSubmitter(profile, SMTPClient("h", 587, "u", "p")).message(app)
     assert message["To"] == "jobs@c.test" and message["Subject"] == "Application: Engineer"
     with pytest.raises(ValueError):
-        EmailSubmitter(profile, "h", 587, "u", "p").message(
+        EmailSubmitter(profile, SMTPClient("h", 587, "u", "p")).message(
             app.model_copy(update={"apply_email": None})
         )
 

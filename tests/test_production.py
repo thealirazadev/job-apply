@@ -32,7 +32,13 @@ from job_apply.pipeline import Application
 from job_apply.profile import Profile
 from job_apply.submit import EmailSubmitter, PacketExporter, documents, submit_approved
 from job_apply.tracker import Tracker
-from teamcore import ApprovalStatus, ApprovalStore, IntegrationError, MemoryRateLimiter
+from teamcore import (
+    ApprovalStatus,
+    ApprovalStore,
+    IntegrationError,
+    MemoryRateLimiter,
+    SMTPClient,
+)
 from teamcore.web import Reviewers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -193,7 +199,7 @@ def test_email_submission_attaches_pdfs(
     profile: Profile, smtp_server: tuple[int, Recorder]
 ) -> None:
     port, recorder = smtp_server
-    submitter = EmailSubmitter(profile, "127.0.0.1", port, "ana", "pw", security="none")
+    submitter = EmailSubmitter(profile, SMTPClient("127.0.0.1", port, "ana", "pw", security="none"))
     where = submitter.submit(application())
     assert where.startswith("emailed jobs@acme.test (<")
     raw = recorder.envelopes[0].original_content
@@ -206,9 +212,9 @@ def test_email_submission_attaches_pdfs(
     with pytest.raises(smtplib.SMTPRecipientsRefused):
         submitter.submit(application(apply_email="jobs@acme.test, bad@acme.test"))
     with pytest.raises(smtplib.SMTPAuthenticationError):
-        EmailSubmitter(profile, "127.0.0.1", port, "ana", "wrong", security="none").submit(
-            application()
-        )
+        EmailSubmitter(
+            profile, SMTPClient("127.0.0.1", port, "ana", "wrong", security="none")
+        ).submit(application())
 
 
 def test_email_over_starttls_and_tls(profile: Profile) -> None:
@@ -229,16 +235,13 @@ def test_email_over_starttls_and_tls(profile: Profile) -> None:
         try:
             EmailSubmitter(
                 profile,
-                "localhost",
-                port,
-                security=kind,
-                context=client,  # type: ignore[arg-type]
+                SMTPClient("localhost", port, security=kind, context=client),  # type: ignore[arg-type]
             ).submit(application())
             assert len(recorder.envelopes) == 1
         finally:
             controller.stop()
     with pytest.raises(ValueError, match="security"):
-        EmailSubmitter(profile, "h", security="tls")  # type: ignore[arg-type]
+        SMTPClient("h", security="tls")  # type: ignore[arg-type]
 
 
 def test_submit_records_where_it_went(tmp_path: Path) -> None:
@@ -281,6 +284,37 @@ async def test_lever_pages_until_a_short_page() -> None:
     assert [j.id for j in jobs] == ["lever-orbit-1", "lever-orbit-2", "lever-orbit-3"]
     skips = [c.request.url.params["skip"] for c in route.calls]
     assert skips == ["0", "2", "2"]
+
+
+@respx.mock
+async def test_lever_keeps_the_requirement_lists_and_stops_runaway_paging() -> None:
+    posting = {
+        "id": "1",
+        "text": "ML Engineer",
+        "hostedUrl": "https://jobs.lever.co/o/1",
+        "descriptionPlain": "Join the team.",
+        "lists": [{"text": "Requirements", "content": "<li>PyTorch</li><li>5 years</li>"}],
+    }
+    respx.get("https://api.lever.co/v0/postings/orbit").mock(
+        return_value=httpx.Response(200, json=[posting])
+    )
+    (job,) = await LeverBoard("orbit").jobs()
+    assert "Join the team." in job.description and "PyTorch" in job.description
+    respx.get("https://api.lever.co/v0/postings/stuck").mock(
+        return_value=httpx.Response(200, json=[posting, posting])
+    )
+    board = LeverBoard("stuck", page_size=2, max_pages=3)
+    with pytest.raises(IntegrationError, match="more than 3 pages"):
+        await board.jobs()
+    await board.aclose()
+
+
+@respx.mock
+async def test_board_names_cannot_leave_their_path() -> None:
+    route = respx.get("https://boards-api.greenhouse.io/v1/boards/a%2F..%2Fadmin/jobs").mock(
+        return_value=httpx.Response(200, json={"jobs": []})
+    )
+    assert await GreenhouseBoard("a/../admin").jobs() == [] and route.called
 
 
 @respx.mock
@@ -402,7 +436,8 @@ def test_settings(profile: Profile, tmp_path: Path) -> None:
         "SMTP_PASSWORD_FILE": str(tmp_path / "pw"),
     }
     submitter = settings.email_submitter(profile, env)
-    assert (submitter.port, submitter.password, submitter.username) == (465, "secret", None)
+    smtp = submitter.smtp
+    assert (smtp.port, smtp.password, smtp.username) == (465, "secret", None)
     with pytest.raises(SystemExit):
         settings.email_submitter(profile, {})
     assert settings.database({"DATABASE_URL": "postgresql://x/y"}) == "postgresql://x/y"

@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import Column, Engine, Integer, MetaData, String, Table, Text, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from teamcore import coerce_engine
+from teamcore import coerce_engine, create_tables
 
 from .jobs import Job
 
@@ -43,11 +43,19 @@ def _now() -> str:
 class Tracker:
     def __init__(self, database: Engine | str | Path | None = None) -> None:
         self.engine, self._owned = coerce_engine(database)
-        metadata.create_all(self.engine)
+        create_tables(metadata, self.engine)
 
     def close(self) -> None:
         if self._owned:
             self.engine.dispose()
+
+    def seen_ids(self, job_ids: list[str]) -> set[str]:
+        """Which of ``job_ids`` were already handled, in one query."""
+        if not job_ids:
+            return set()
+        query = select(applications.c.job_id).where(applications.c.job_id.in_(job_ids))
+        with self.engine.connect() as conn:
+            return {row[0] for row in conn.execute(query)}
 
     def seen(self, job_id: str) -> bool:
         query = select(applications.c.job_id).where(applications.c.job_id == job_id)
@@ -105,8 +113,14 @@ class Tracker:
             row = conn.execute(query).first()
         return row is not None and row[0] is not None
 
-    def all(self) -> list[dict[str, Any]]:
-        query = select(applications).order_by(applications.c.updated_at.desc())
+    def all(self, limit: int | None = None, offset: int = 0) -> list[dict[str, Any]]:
+        """Most recently updated first; ``limit``/``offset`` page through the history."""
+        query = (
+            select(applications)
+            .order_by(applications.c.updated_at.desc(), applications.c.job_id)
+            .limit(limit)
+            .offset(offset)
+        )
         with self.engine.connect() as conn:
             rows = conn.execute(query).mappings().all()
         return [{**dict(r), "problems": json.loads(r["problems"])} for r in rows]
