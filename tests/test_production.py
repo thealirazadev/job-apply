@@ -314,7 +314,9 @@ async def test_board_names_cannot_leave_their_path() -> None:
     route = respx.get("https://boards-api.greenhouse.io/v1/boards/a%2F..%2Fadmin/jobs").mock(
         return_value=httpx.Response(200, json={"jobs": []})
     )
-    assert await GreenhouseBoard("a/../admin").jobs() == [] and route.called
+    board = GreenhouseBoard("a/../admin")
+    assert await board.jobs() == [] and route.called
+    await board.aclose()
 
 
 @respx.mock
