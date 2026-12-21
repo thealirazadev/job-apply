@@ -4,10 +4,14 @@ Per job: the scout maps the ad's requirements to profile facts and code computes
 over the bar get a CV and cover letter, which pass the fact checker and a recruiter-style review.
 One revision is allowed. A package that still fails the checker is parked as ``needs_edits``
 with its problems listed, so a person fixes it rather than the model trying forever.
+
+Jobs are prepared a few at a time (``concurrency``), never more at once than the approvals still
+wanted, so a run stops at ``limit`` packages waiting for approval.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -126,7 +130,11 @@ class JobTeam:
         min_fit: int = 60,
         tracer: Tracer | None = None,
         max_model_calls: int = 12,
+        concurrency: int = 3,
     ) -> None:
+        if concurrency < 1:
+            raise ValueError("concurrency must be >= 1")
+        self.concurrency = concurrency
         self.llm = llm
         self.profile = profile
         self.tracker = tracker
@@ -143,8 +151,13 @@ class JobTeam:
             except (AgentOutputError, BudgetExceeded, LLMError) as exc:
                 result = Prepared(job, 0, "failed", problems=[str(exc)])
             span.set(status=result.status, fit=result.fit, problems=len(result.problems))
-        self.tracker.save(
-            result.job, result.fit, result.status, result.approval_id, result.problems
+        await asyncio.to_thread(
+            self.tracker.save,
+            result.job,
+            result.fit,
+            result.status,
+            result.approval_id,
+            result.problems,
         )
         return result
 
@@ -185,8 +198,8 @@ class JobTeam:
             cv_markdown=cv_md,
             cover_letter=letter_md,
         )
-        request = self.approvals.request(
-            "job_application", f"{job.title} at {job.company}", application
+        request = await asyncio.to_thread(
+            self.approvals.request, "job_application", f"{job.title} at {job.company}", application
         )
         return Prepared(job, score, "awaiting_approval", request.id, [], review, cv_md, letter_md)
 
@@ -198,11 +211,15 @@ class JobTeam:
         )
 
     async def run(self, jobs: list[Job], limit: int = 5) -> list[Prepared]:
-        prepared = []
-        for job in jobs:
-            if self.tracker.seen(job.id):
-                continue
-            prepared.append(await self.prepare(job))
-            if sum(p.status == "awaiting_approval" for p in prepared) >= limit:
+        """Prepare unseen jobs, a few at a time, until ``limit`` await approval."""
+        seen = await asyncio.to_thread(self.tracker.seen_ids, [job.id for job in jobs])
+        queue = [job for job in jobs if job.id not in seen]
+        prepared: list[Prepared] = []
+        while queue:
+            ready = sum(p.status == "awaiting_approval" for p in prepared)
+            if ready >= limit:
                 break
+            size = min(self.concurrency, limit - ready)
+            batch, queue = queue[:size], queue[size:]
+            prepared += await asyncio.gather(*(self.prepare(job) for job in batch))
         return prepared

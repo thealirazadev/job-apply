@@ -9,22 +9,18 @@ can use ``EmailSubmitter``.
 from __future__ import annotations
 
 import json
-import smtplib
-import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 
-from teamcore import ApprovalStatus, ApprovalStore, NotApproved, Tracer, metrics_
+from teamcore import ApprovalStatus, ApprovalStore, NotApproved, SMTPClient, Tracer, metrics_
 
 from .pdf import letter_pdf, markdown_pdf
 from .pipeline import Application
 from .profile import Profile, slug
 from .tracker import Tracker
-
-Security = Literal["starttls", "ssl", "none"]
 
 
 class Submitter(Protocol):
@@ -72,26 +68,11 @@ class PacketExporter:
 
 class EmailSubmitter:
     """Emails the application to roles that list an address: the letter as the body, the CV and
-    letter as PDF attachments. ``starttls`` (587) and ``ssl`` (465) verify the certificate."""
+    letter as PDF attachments, through the shared SMTP client (``teamcore.mail``)."""
 
-    def __init__(
-        self,
-        profile: Profile,
-        host: str,
-        port: int = 587,
-        username: str | None = None,
-        password: str | None = None,
-        *,
-        security: Security = "starttls",
-        timeout: float = 30,
-        context: ssl.SSLContext | None = None,
-    ) -> None:
-        if security not in ("starttls", "ssl", "none"):
-            raise ValueError(f"unknown SMTP security {security!r}")
+    def __init__(self, profile: Profile, smtp: SMTPClient) -> None:
         self.profile = profile
-        self.host, self.port, self.username, self.password = host, port, username, password
-        self.security, self.timeout = security, timeout
-        self.context = context or ssl.create_default_context()
+        self.smtp = smtp
 
     def message(self, application: Application) -> EmailMessage:
         if not application.apply_email:
@@ -107,24 +88,9 @@ class EmailSubmitter:
             message.add_attachment(data, maintype="application", subtype="pdf", filename=name)
         return message
 
-    def _connect(self) -> smtplib.SMTP:
-        if self.security == "ssl":
-            return smtplib.SMTP_SSL(
-                self.host, self.port, timeout=self.timeout, context=self.context
-            )
-        smtp = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
-        if self.security == "starttls":
-            smtp.starttls(context=self.context)
-        return smtp
-
     def submit(self, application: Application) -> str:
         message = self.message(application)
-        with self._connect() as smtp:
-            if self.username:
-                smtp.login(self.username, self.password or "")
-            refused = smtp.send_message(message)
-        if refused:
-            raise smtplib.SMTPRecipientsRefused(refused)
+        self.smtp.send(message)
         return f"emailed {application.apply_email} ({message['Message-ID']})"
 
 
@@ -132,6 +98,7 @@ class EmailSubmitter:
 class SubmitReport:
     submitted: dict[str, str] = field(default_factory=dict)
     held: dict[str, str] = field(default_factory=dict)
+    failed: dict[str, str] = field(default_factory=dict)
 
 
 def submit_approved(
@@ -157,7 +124,16 @@ def submit_approved(
                 continue
             # Marked before sending: a crash mid-send can lose one submission (re-approve it)
             # but can never send the same application twice.
-            where = submitter.submit(application)
+            try:
+                where = submitter.submit(application)
+            except Exception as exc:  # one failure never stops the other submissions
+                report.failed[request.id] = (
+                    f"{type(exc).__name__}: {exc}. Nothing else was sent for this job; check it "
+                    "and submit it by hand."
+                )
+                tracker.record_destination(application.job_id, f"failed: {exc}")
+                metrics_.event("application_failed")
+                continue
             tracker.record_destination(application.job_id, where)
             metrics_.event("application_submitted")
             report.submitted[request.id] = where

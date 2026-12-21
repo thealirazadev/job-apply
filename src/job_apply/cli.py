@@ -14,11 +14,19 @@ import os
 import sys
 from pathlib import Path
 
-from teamcore import ApprovalStatus, ApprovalStore, JSONLExporter, LLMSettings, Tracer, configure
+from teamcore import (
+    ApprovalStatus,
+    ApprovalStore,
+    JSONLExporter,
+    LLMSettings,
+    Tracer,
+    close,
+    configure,
+)
 
 from . import settings
 from .jobs import AshbyBoard, GreenhouseBoard, JobSource, JSONJobs, LeverBoard
-from .pipeline import Application, JobTeam
+from .pipeline import Application, JobTeam, Prepared
 from .profile import Profile
 from .submit import PacketExporter, Submitter, submit_approved
 from .tracker import Tracker
@@ -85,8 +93,9 @@ def main(argv: list[str] | None = None) -> int:
     tracer = Tracer(JSONLExporter(VAR / "traces.jsonl"), service="job-apply")
     try:
         if args.command == "run":
+            llm = LLMSettings.from_env().build()
             team = JobTeam(
-                LLMSettings.from_env().build(),
+                llm,
                 Profile.load(args.profile),
                 tracker,
                 approvals,
@@ -102,8 +111,14 @@ def main(argv: list[str] | None = None) -> int:
                 src = AshbyBoard(args.ashby)
             else:
                 src = LeverBoard(args.lever)
-            jobs = asyncio.run(src.jobs())
-            for result in asyncio.run(team.run(jobs, args.limit)):
+
+            async def prepare() -> list[Prepared]:
+                try:
+                    return await team.run(await src.jobs(), args.limit)
+                finally:
+                    await close(src, llm)  # one event loop, every client closed
+
+            for result in asyncio.run(prepare()):
                 job = result.job
                 print(f"{result.fit:>3}  {result.status:<18} {job.title} at {job.company}")
                 for problem in result.problems:
@@ -129,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"submitted {request_id}: {where}")
             for request_id, reason in outcome.held.items():
                 print(f"held {request_id}: {reason}")
+            for request_id, reason in outcome.failed.items():
+                print(f"failed {request_id}: {reason}", file=sys.stderr)
+            if outcome.failed:
+                return 1
         elif args.command == "status":
             print(json.dumps(tracker.all(), indent=2))
         return 0
