@@ -355,6 +355,10 @@ def test_cli(
     request_id = out.split()[1]
     assert "Northwind Logistics" in out and "Emailed to jobs@acme.test" in out
     assert cli.main(["approve", request_id, "--by", "sam"]) == 0
+    monkeypatch.setenv("JOBS_PDF_FONT", str(tmp_path / "missing.ttf"))
+    with pytest.raises(SystemExit, match="font not found"):
+        cli.main(["submit", str(PROFILE)])
+    monkeypatch.delenv("JOBS_PDF_FONT")
     assert cli.main(["submit", str(PROFILE)]) == 0
     assert "submitted" in capsys.readouterr().out
     assert cli.main(["submit", str(PROFILE)]) == 0

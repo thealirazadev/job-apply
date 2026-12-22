@@ -97,7 +97,8 @@ class _Document(FPDF):
         self.ln(0.8)
 
 
-def _font(font: str | Path | None) -> str | Path | None:
+def pdf_font(font: str | Path | None = None) -> str | Path | None:
+    """``font``, else ``JOBS_PDF_FONT``, else None (the built-in font); an error if it's missing."""
     chosen = font if font is not None else os.environ.get("JOBS_PDF_FONT") or None
     if chosen and not Path(chosen).is_file():
         raise FileNotFoundError(f"PDF font not found: {chosen}")
@@ -107,7 +108,7 @@ def _font(font: str | Path | None) -> str | Path | None:
 def markdown_pdf(
     markdown: str, *, title: str, author: str, font: str | Path | None = None
 ) -> bytes:
-    pdf = _Document(title, author, _font(font))
+    pdf = _Document(title, author, pdf_font(font))
     for raw in markdown.splitlines():
         line = raw.rstrip()
         if not line:
@@ -131,7 +132,7 @@ def markdown_pdf(
 
 def letter_pdf(letter: str, *, title: str, author: str, font: str | Path | None = None) -> bytes:
     """A cover letter: paragraphs separated by blank lines, the signature lines last."""
-    pdf = _Document(title, author, _font(font))
+    pdf = _Document(title, author, pdf_font(font))
     for paragraph in letter.strip().split("\n\n"):
         for line in paragraph.splitlines():
             pdf.write_line(line, 11, gap=0.3)

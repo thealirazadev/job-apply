@@ -26,6 +26,7 @@ from teamcore import (
 
 from . import settings
 from .jobs import AshbyBoard, GreenhouseBoard, JobSource, JSONJobs, LeverBoard
+from .pdf import pdf_font
 from .pipeline import Application, JobTeam, Prepared
 from .profile import Profile
 from .submit import PacketExporter, Submitter, submit_approved
@@ -143,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{args.command}d {args.request_id}")
         elif args.command == "submit":
             profile = Profile.load(args.profile)
+            try:
+                pdf_font()  # a wrong JOBS_PDF_FONT stops here, before any approval is used
+            except FileNotFoundError as exc:
+                raise SystemExit(str(exc)) from exc
             submitter: Submitter = PacketExporter(VAR / "applications", profile.name)
             if args.email:
                 submitter = settings.email_submitter(profile, fallback=submitter)
