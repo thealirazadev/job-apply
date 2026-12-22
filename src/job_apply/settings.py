@@ -14,7 +14,7 @@ from sqlalchemy import Engine
 from teamcore import MailNotConfigured, SMTPClient, local_database, make_engine
 
 from .profile import Profile
-from .submit import EmailSubmitter
+from .submit import EmailSubmitter, Submitter
 
 
 def _env(env: Mapping[str, str] | None) -> Mapping[str, str]:
@@ -30,8 +30,10 @@ def engine(env: Mapping[str, str] | None = None) -> Engine:
     return make_engine(database(env))
 
 
-def email_submitter(profile: Profile, env: Mapping[str, str] | None = None) -> EmailSubmitter:
+def email_submitter(
+    profile: Profile, env: Mapping[str, str] | None = None, fallback: Submitter | None = None
+) -> EmailSubmitter:
     try:
-        return EmailSubmitter(profile, SMTPClient.from_env(env))
+        return EmailSubmitter(profile, SMTPClient.from_env(env), fallback)
     except MailNotConfigured as exc:
         raise SystemExit(f"{exc} to email applications") from exc

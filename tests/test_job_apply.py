@@ -272,6 +272,20 @@ def test_email_submitter_message(profile: Profile) -> None:
         )
 
 
+def test_roles_without_an_address_get_a_packet(profile: Profile, tmp_path: Path) -> None:
+    app = Application(
+        job_id="j",
+        company="c",
+        title="Engineer",
+        url="u",
+        apply_email=None,
+        cv_markdown="# cv",
+        cover_letter="Hello",
+    )
+    submitter = EmailSubmitter(profile, SMTPClient("h", 587), fallback=PacketExporter(tmp_path))
+    assert submitter.submit(app) == str(tmp_path / "c-j")
+
+
 def test_strip_html() -> None:
     assert strip_html("&lt;p&gt;Hello &amp;amp; <b>bye</b>&lt;/p&gt;") == "Hello & bye"
 

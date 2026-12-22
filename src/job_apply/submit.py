@@ -68,11 +68,15 @@ class PacketExporter:
 
 class EmailSubmitter:
     """Emails the application to roles that list an address: the letter as the body, the CV and
-    letter as PDF attachments, through the shared SMTP client (``teamcore.mail``)."""
+    letter as PDF attachments, through the shared SMTP client (``teamcore.mail``). Roles with no
+    address go to ``fallback`` when one is given."""
 
-    def __init__(self, profile: Profile, smtp: SMTPClient) -> None:
+    def __init__(
+        self, profile: Profile, smtp: SMTPClient, fallback: Submitter | None = None
+    ) -> None:
         self.profile = profile
         self.smtp = smtp
+        self.fallback = fallback
 
     def message(self, application: Application) -> EmailMessage:
         if not application.apply_email:
@@ -89,6 +93,8 @@ class EmailSubmitter:
         return message
 
     def submit(self, application: Application) -> str:
+        if not application.apply_email and self.fallback is not None:
+            return self.fallback.submit(application)
         message = self.message(application)
         self.smtp.send(message)
         return f"emailed {application.apply_email} ({message['Message-ID']})"

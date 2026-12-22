@@ -54,7 +54,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--note")
     submit = sub.add_parser("submit", help="submit approved packages, once each")
     submit.add_argument("profile", type=Path)
-    submit.add_argument("--email", action="store_true", help="email roles that list an address")
+    submit.add_argument(
+        "--email",
+        action="store_true",
+        help="email roles that list an address; the rest get a packet",
+    )
     sub.add_parser("status", help="application history")
     serve = sub.add_parser("serve", help="review screen and read API")
     serve.add_argument("--host", default="127.0.0.1")
@@ -138,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
             profile = Profile.load(args.profile)
             submitter: Submitter = PacketExporter(VAR / "applications", profile.name)
             if args.email:
-                submitter = settings.email_submitter(profile)
+                submitter = settings.email_submitter(profile, fallback=submitter)
             outcome = submit_approved(approvals, tracker, submitter, tracer)
             for request_id, where in outcome.submitted.items():
                 print(f"submitted {request_id}: {where}")

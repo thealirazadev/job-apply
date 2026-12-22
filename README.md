@@ -35,7 +35,8 @@ flowchart LR
   code that runs once per job; a second approval for the same job is held.
 - **No bots on applicant-tracking forms.** The default submitter writes a packet (CV and cover
   letter as PDF and Markdown, plus the link) for you to upload on the company's site. Postings
-  that ask for email can use `--email`, which sends the letter with both PDFs attached. Job
+  that ask for email can use `--email`, which sends the letter with both PDFs attached; the other
+  approved packages still get a packet. Job
   listings come from Greenhouse's, Lever's and Ashby's public job-board APIs.
 - **The PDFs are the approved text.** They are rendered from exactly the Markdown the reviewer
   approved, so a PDF can't say anything the approval didn't cover.
