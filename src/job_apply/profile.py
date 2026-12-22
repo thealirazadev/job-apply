@@ -81,12 +81,21 @@ class Profile(BaseModel):
         return facts
 
     def years_of_experience(self, today: date | None = None) -> int:
+        """Whole years in work, counting a month once even when two roles overlap (a side job,
+        a handover), so the CV never claims more years than the calendar allows."""
         today = today or date.today()
-        months = 0
+        spans = []
         for role in self.roles:
             start = date.fromisoformat(f"{role.start}-01")
             end = date.fromisoformat(f"{role.end}-01") if role.end else today
-            months += max(0, (end.year - start.year) * 12 + end.month - start.month)
+            spans.append((start.year * 12 + start.month, end.year * 12 + end.month))
+        months, reached = 0, None
+        for start_month, end_month in sorted(spans):
+            if reached is not None:
+                start_month = max(start_month, reached)
+            if end_month > start_month:
+                months += end_month - start_month
+            reached = end_month if reached is None else max(reached, end_month)
         return months // 12
 
     def corpus(self) -> str:

@@ -60,6 +60,12 @@ def test_profile_facts_and_years(profile: Profile) -> None:
         and "proj:queuewatch" in facts
     )
     assert profile.years_of_experience(date(2026, 12, 1)) == 7
+    # A side job held alongside the main one adds no years.
+    side = profile.roles[0].model_copy(
+        update={"id": "side", "start": profile.roles[0].start, "end": None}
+    )
+    overlapping = profile.model_copy(update={"roles": [*profile.roles, side]})
+    assert overlapping.years_of_experience(date(2026, 12, 1)) == 7
     with pytest.raises(ValueError, match="unique"):
         Profile.model_validate(
             {
