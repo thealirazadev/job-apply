@@ -38,7 +38,8 @@ applications = Table(
 )
 
 
-FAILED = "failed"  # preparation stopped on a model error or the run's budget
+FAILED = "failed"  # the model's output stayed invalid, or the job used up its call budget
+UNAVAILABLE = "model_unavailable"  # the model could not be reached: worth another try
 
 
 def _now() -> str:
@@ -55,13 +56,14 @@ class Tracker:
             self.engine.dispose()
 
     def seen_ids(self, job_ids: list[str]) -> set[str]:
-        """Which of ``job_ids`` were already handled, in one query. A job whose preparation
-        failed (the model was down, the run's budget ran out) is not handled: the next run tries
-        it again."""
+        """Which of ``job_ids`` were already handled, in one query. A job that stopped because
+        the model could not be reached is not handled: the next run tries it again. One that
+        failed for its own reasons (invalid output, budget) is left for a person, so it doesn't
+        cost model calls on every run."""
         if not job_ids:
             return set()
         query = select(applications.c.job_id).where(
-            applications.c.job_id.in_(job_ids), applications.c.status != FAILED
+            applications.c.job_id.in_(job_ids), applications.c.status != UNAVAILABLE
         )
         with self.engine.connect() as conn:
             return {row[0] for row in conn.execute(query)}

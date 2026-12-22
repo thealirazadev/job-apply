@@ -191,10 +191,16 @@ async def test_a_job_that_failed_is_tried_again_next_run(profile: Profile, store
     script["scout"] = [LLMError("model unavailable"), *script["scout"]]
     team = JobTeam(ScriptedLLM(script), profile, tracker, approvals)
     first = await team.run([acme()])
-    assert [p.status for p in first] == ["failed"]
+    assert [p.status for p in first] == ["model_unavailable"]
     again = await team.run([acme()])
     assert [p.status for p in again] == ["awaiting_approval"] and again[0].approval_id
     assert await team.run([acme()]) == []  # prepared now: never twice
+    # A job whose output stays invalid is left for a person instead of retried every run.
+    broken = ScriptedLLM({"scout": ["not json", "still not json"]})
+    stuck = acme().model_copy(update={"id": "stuck"})
+    team = JobTeam(broken, profile, tracker, approvals)
+    assert [p.status for p in await team.run([stuck])] == ["failed"]
+    assert await team.run([stuck]) == []
 
 
 async def test_a_posting_listed_twice_is_prepared_once(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]
