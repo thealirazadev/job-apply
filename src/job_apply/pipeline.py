@@ -33,7 +33,7 @@ from teamcore import (
 from .documents import CoverLetter, TailoredCV, check_cv, check_letter, render_cv, render_letter
 from .jobs import Job
 from .profile import Profile
-from .tracker import Tracker
+from .tracker import FAILED, Tracker
 
 
 class Requirement(BaseModel):
@@ -149,7 +149,7 @@ class JobTeam:
             try:
                 result = await self._prepare(ctx, job)
             except (AgentOutputError, BudgetExceeded, LLMError) as exc:
-                result = Prepared(job, 0, "failed", problems=[str(exc)])
+                result = Prepared(job, 0, FAILED, problems=[str(exc)])
             span.set(status=result.status, fit=result.fit, problems=len(result.problems))
         await asyncio.to_thread(
             self.tracker.save,

@@ -24,7 +24,7 @@ from job_apply.pipeline import Application, JobTeam
 from job_apply.profile import Profile
 from job_apply.submit import EmailSubmitter, PacketExporter, submit_approved
 from job_apply.tracker import Tracker
-from teamcore import ApprovalStatus, ApprovalStore, ScriptedLLM, SMTPClient
+from teamcore import ApprovalStatus, ApprovalStore, LLMError, ScriptedLLM, SMTPClient
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = [json.loads(line) for line in (ROOT / "evals" / "cases.jsonl").read_text().splitlines()]
@@ -181,6 +181,19 @@ async def test_run_skips_seen_and_stops_at_limit(profile: Profile, stores) -> No
     assert [p.job.id for p in first] == ["acme-backend"] and first[0].approval_id
     second = await team.run(jobs, limit=1)
     assert [p.job.id for p in second] == ["second"]
+
+
+async def test_a_job_that_failed_is_tried_again_next_run(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]
+    tracker, approvals = stores
+    mock = case("ready-first-time")["input"]["mock"]
+    script = {k: list(v) for k, v in mock.items()}
+    script["scout"] = [LLMError("model unavailable"), *script["scout"]]
+    team = JobTeam(ScriptedLLM(script), profile, tracker, approvals)
+    first = await team.run([acme()])
+    assert [p.status for p in first] == ["failed"]
+    again = await team.run([acme()])
+    assert [p.status for p in again] == ["awaiting_approval"] and again[0].approval_id
+    assert await team.run([acme()]) == []  # prepared now: never twice
 
 
 async def test_a_posting_listed_twice_is_prepared_once(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]

@@ -38,6 +38,9 @@ applications = Table(
 )
 
 
+FAILED = "failed"  # preparation stopped on a model error or the run's budget
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -52,10 +55,14 @@ class Tracker:
             self.engine.dispose()
 
     def seen_ids(self, job_ids: list[str]) -> set[str]:
-        """Which of ``job_ids`` were already handled, in one query."""
+        """Which of ``job_ids`` were already handled, in one query. A job whose preparation
+        failed (the model was down, the run's budget ran out) is not handled: the next run tries
+        it again."""
         if not job_ids:
             return set()
-        query = select(applications.c.job_id).where(applications.c.job_id.in_(job_ids))
+        query = select(applications.c.job_id).where(
+            applications.c.job_id.in_(job_ids), applications.c.status != FAILED
+        )
         with self.engine.connect() as conn:
             return {row[0] for row in conn.execute(query)}
 
