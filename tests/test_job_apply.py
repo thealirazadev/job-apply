@@ -14,6 +14,7 @@ from job_apply.documents import (
     TailoredCV,
     check_cv,
     check_letter,
+    job_only_terms,
     numbers,
     render_cv,
     technical_terms,
@@ -362,6 +363,14 @@ def test_roles_without_an_address_get_a_packet(profile: Profile, tmp_path: Path)
 
 def test_strip_html() -> None:
     assert strip_html("&lt;p&gt;Hello &amp;amp; <b>bye</b>&lt;/p&gt;") == "Hello & bye"
+    listed = "<p>We build APIs.</p><ul><li>Python</li><li>Ownership of services</li></ul>x<br/>y"
+    assert strip_html(listed) == "We build APIs.\nPython\nOwnership of services\nx\ny"
+
+
+def test_bullet_openings_are_not_taken_for_tools(profile: Profile) -> None:
+    ad = strip_html("<ul><li>Python</li><li>Ownership of services</li><li>Mentoring</li></ul>")
+    job = acme().model_copy(update={"description": ad})
+    assert job_only_terms(job, profile) == set()
 
 
 @respx.mock

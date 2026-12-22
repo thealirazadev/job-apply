@@ -23,11 +23,15 @@ from teamcore import IntegrationError
 from teamcore.http import request
 
 _TAGS = re.compile(r"<[^>]+>")
+# Tags that end a line. Kept as line breaks, each list item and paragraph starts a line, so the
+# fact checker reads "Ownership" at the start of a bullet as an ordinary word, not as the name of
+# a tool in the middle of a sentence.
+_BREAKS = re.compile(r"<\s*/?\s*(?:br|p|div|li|ul|ol|h[1-6]|tr|section)\b[^>]*>", re.IGNORECASE)
 
 
 def strip_html(text: str) -> str:
     text = html.unescape(text)  # Greenhouse double-escapes its content
-    text = _TAGS.sub(" ", text)
+    text = _TAGS.sub(" ", _BREAKS.sub("\n", text))
     return "\n".join(
         " ".join(line.split()) for line in html.unescape(text).splitlines() if line.strip()
     )

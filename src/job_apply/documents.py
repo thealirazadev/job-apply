@@ -139,11 +139,12 @@ def numbers(text: str) -> set[str]:
 
 def technical_terms(text: str) -> set[str]:
     """Names of tools, fields and credentials: tokens with inner capitals or symbols (FastAPI,
-    C++, Node.js, AWS), and capitalised words that do not start a sentence (Kubernetes)."""
+    C++, Node.js, AWS), and capitalised words that start neither a sentence nor a line
+    (Kubernetes)."""
     found = set()
     for match in _TERM.finditer(text):
         token = match.group(0).rstrip(".-")
-        before = text[: match.start()].rstrip()
+        before = text[: match.start()].rstrip(" \t")  # keep a line break: a line starts anew
         sentence_start = not before or before[-1] in ".!?\n;(-•*"
         inner = any(c.isupper() for c in token[1:]) or any(c in "+#." for c in token[1:])
         if len(token) > 1 and (
