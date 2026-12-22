@@ -51,6 +51,15 @@ def acme() -> Job:
     return Job.model_validate(case("ready-first-time")["input"]["job"])
 
 
+def test_skill_ids_keep_similar_skills_apart(profile: Profile) -> None:
+    listed = ["C", "C++", "C#", "Go", "go"]
+    facts = profile.model_copy(update={"skills": listed}).facts()
+    skills = {k: v for k, v in facts.items() if k.startswith("skill:")}
+    assert sorted(skills.values()) == sorted(listed)
+    assert skills["skill:c-plus-plus"] == "C++" and skills["skill:c-sharp"] == "C#"
+    assert skills["skill:c"] == "C" and skills["skill:go-2"] == "go"
+
+
 def test_profile_facts_and_years(profile: Profile) -> None:
     facts = profile.facts()
     assert facts["northwind.2"].startswith("Cut p95")

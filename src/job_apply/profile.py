@@ -73,7 +73,12 @@ class Profile(BaseModel):
             for number, bullet in enumerate(role.bullets, 1):
                 facts[f"{role.id}.{number}"] = bullet
         for skill in self.skills:
-            facts[f"skill:{slug(skill)}"] = skill
+            key = base = f"skill:{skill_slug(skill)}"
+            number = 1
+            while key in facts and facts[key] != skill:  # never let one skill hide another
+                number += 1
+                key = f"{base}-{number}"
+            facts[key] = skill
         for project in self.projects:
             facts[f"proj:{project.id}"] = f"{project.name}: {project.description}"
         for edu in self.education:
@@ -114,3 +119,9 @@ class Profile(BaseModel):
 
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def skill_slug(skill: str) -> str:
+    """``C++`` -> ``c-plus-plus`` and ``C#`` -> ``c-sharp``: a plain slug would give "C", "C++"
+    and "C#" the same id, and the last one listed would replace the others."""
+    return slug(skill.replace("+", " plus ").replace("#", " sharp "))
