@@ -25,7 +25,8 @@ flowchart LR
 - **Every line cites a fact.** The profile gives each bullet, skill, project and degree an id.
   CV lines and cover-letter paragraphs must cite the facts they rest on.
 - **The fact checker** rejects citations to facts that don't exist, numbers that aren't in the
-  cited facts (`60,000` when the fact says `40,000`), skills not in the profile, and tools or
+  cited facts (`60,000` when the fact says `40,000`), a role's bullet resting on another role's
+  facts (one job's work listed under another), skills not in the profile, and tools or
   fields the job ad names that appear nowhere in the profile, which is how invented experience
   usually shows up.
 - **Titles, employers and dates come from the profile.** The model never writes them.

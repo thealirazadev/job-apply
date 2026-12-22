@@ -6,6 +6,7 @@ on. The checker then rejects:
 
 * a citation to a fact that does not exist;
 * a number (``40%``, ``$2M``, ``12``) that is not in the cited facts;
+* a role's bullet that cites another role's facts (one job's work listed under another);
 * a skill that is not in the profile;
 * a term from the job ad that appears nowhere in the profile, which is how invented experience
   usually shows up ("led Kubernetes migrations" when the profile never mentions Kubernetes).
@@ -195,9 +196,12 @@ def check_cv(cv: TailoredCV, profile: Profile, job: Job) -> list[str]:
             problems.append(f"unknown role {section.role_id}")
             continue
         for number, bullet in enumerate(section.bullets, 1):
-            problems += check_line(
-                bullet, f"{section.role_id} bullet {number}", facts, forbidden, set()
-            )
+            label = f"{section.role_id} bullet {number}"
+            problems += check_line(bullet, label, facts, forbidden, set())
+            # Work from one job listed under another is invented experience too.
+            elsewhere = [f for f in bullet.fact_ids if f.split(".")[0] in roles - {section.role_id}]
+            if elsewhere:
+                problems.append(f"{label}: cites {elsewhere} from another role")
     known_skills = {slug(s) for s in profile.skills}
     for skill in cv.skills:
         if slug(skill) not in known_skills:

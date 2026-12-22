@@ -94,6 +94,7 @@ def test_checker_catches_inventions(profile: Profile) -> None:
                     {"text": "Ran Kubernetes clusters", "fact_ids": ["northwind.1"]},
                     {"text": "Built pricing", "fact_ids": []},
                     {"text": "Cut latency to 100 ms", "fact_ids": ["northwind.2"]},
+                    {"text": "Containerised services", "fact_ids": ["brightcart.3"]},
                 ],
             },
             {"role_id": "ghost", "bullets": []},  # type: ignore[list-item]
@@ -108,6 +109,7 @@ def test_checker_catches_inventions(profile: Profile) -> None:
         "cites no facts",
         "['100']",
         "unknown role ghost",
+        "northwind bullet 4: cites ['brightcart.3'] from another role",
         "'Go' is not in the profile",
         "unknown project nope",
     ]:
