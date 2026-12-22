@@ -213,7 +213,8 @@ class JobTeam:
     async def run(self, jobs: list[Job], limit: int = 5) -> list[Prepared]:
         """Prepare unseen jobs, a few at a time, until ``limit`` await approval."""
         seen = await asyncio.to_thread(self.tracker.seen_ids, [job.id for job in jobs])
-        queue = [job for job in jobs if job.id not in seen]
+        # One package per job, even if a source lists a posting twice.
+        queue = list({job.id: job for job in jobs if job.id not in seen}.values())
         prepared: list[Prepared] = []
         while queue:
             ready = sum(p.status == "awaiting_approval" for p in prepared)

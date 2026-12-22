@@ -168,6 +168,16 @@ async def test_run_skips_seen_and_stops_at_limit(profile: Profile, stores) -> No
     assert [p.job.id for p in second] == ["second"]
 
 
+async def test_a_posting_listed_twice_is_prepared_once(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]
+    tracker, approvals = stores
+    mock = case("ready-first-time")["input"]["mock"]
+    team = JobTeam(
+        ScriptedLLM({k: list(v) * 2 for k, v in mock.items()}), profile, tracker, approvals
+    )
+    jobs = [acme(), acme(), acme().model_copy(update={"id": "second"})]
+    assert [p.job.id for p in await team.run(jobs)] == ["acme-backend", "second"]
+
+
 async def test_jobs_are_prepared_concurrently_up_to_the_limit(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]
     import asyncio
 
