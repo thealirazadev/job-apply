@@ -130,6 +130,21 @@ def test_render_cv_uses_profile_for_titles_and_dates(profile: Profile) -> None:
     assert "**queuewatch**" in text and "BSc Computer Science" in text
 
 
+async def test_unknown_role_or_project_parks_the_package(profile: Profile, stores) -> None:  # type: ignore[no-untyped-def]
+    tracker, approvals = stores
+    mock = {k: list(v) for k, v in case("ready-first-time")["input"]["mock"].items()}
+    cv = {
+        **mock["cv"][0],
+        "roles": [*mock["cv"][0]["roles"], {"role_id": "ghost", "bullets": []}],
+        "project_ids": ["nope"],
+    }
+    mock["cv"], mock["cover_letter"] = [cv, cv], mock["cover_letter"] * 2
+    prepared = await JobTeam(ScriptedLLM(mock), profile, tracker, approvals).prepare(acme())
+    assert prepared.status == "needs_edits" and "unknown role ghost" in prepared.problems
+    assert "Northwind Logistics" in prepared.cv_markdown
+    assert "## Projects" not in prepared.cv_markdown
+
+
 async def test_offline_evals_pass() -> None:
     report = await evaluate()
     assert report.failures(THRESHOLDS) == [], report.render()

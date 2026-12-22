@@ -231,16 +231,19 @@ def render_cv(cv: TailoredCV, profile: Profile) -> str:
     out += [" | ".join(profile.links)] if profile.links else []
     out += ["", "## Summary", cv.summary.text, "", "## Experience"]
     for section in cv.roles:
-        role = roles[section.role_id]
+        role = roles.get(section.role_id)
+        if role is None:  # reported by check_cv; the draft still renders for a person to fix
+            continue
         out += [
             "",
             f"### {role.title}, {role.employer}",
             f"{role.start} to {role.end or 'present'}",
         ]
         out += [f"- {b.text}" for b in section.bullets]
-    if cv.project_ids:
+    listed = [projects[p] for p in cv.project_ids if p in projects]
+    if listed:
         out += ["", "## Projects"]
-        out += [f"- **{projects[p].name}**: {projects[p].description}" for p in cv.project_ids]
+        out += [f"- **{p.name}**: {p.description}" for p in listed]
     out += ["", "## Skills", ", ".join(cv.skills)]
     if profile.education:
         out += ["", "## Education"]
