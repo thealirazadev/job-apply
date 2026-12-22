@@ -65,6 +65,7 @@ jobs:
           persist-credentials: false
       - run: docker build -t job-apply .
       - run: docker run --rm job-apply eval
+      - run: docker run --rm -e DATABASE_URL=/tmp/check.db job-apply db upgrade
 
   audit:
     runs-on: ubuntu-latest

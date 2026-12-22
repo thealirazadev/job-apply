@@ -22,6 +22,7 @@ from teamcore import (
     Tracer,
     close,
     configure,
+    schema,
 )
 
 from . import settings
@@ -29,6 +30,7 @@ from .jobs import AshbyBoard, GreenhouseBoard, JobSource, JSONJobs, LeverBoard
 from .pdf import pdf_font
 from .pipeline import Application, JobTeam, Prepared
 from .profile import Profile
+from .schema import HISTORIES
 from .submit import PacketExporter, Submitter, submit_approved
 from .tracker import Tracker
 
@@ -66,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--workers", type=int, default=1)
     sub.add_parser("eval", help="run the offline eval set")
+    schema.add_cli(sub)
     args = parser.parse_args(argv)
 
     if args.command == "eval":
@@ -90,6 +93,13 @@ def main(argv: list[str] | None = None) -> int:
             proxy_headers=True,
         )
         return 0
+
+    if args.command == "db":
+        engine = settings.engine()
+        try:
+            return schema.run_cli(args, engine, HISTORIES)
+        finally:
+            engine.dispose()
 
     configure("job-apply")
     engine = settings.engine()

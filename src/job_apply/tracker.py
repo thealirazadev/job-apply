@@ -14,9 +14,11 @@ from typing import Any
 from sqlalchemy import Column, Engine, Integer, MetaData, String, Table, Text, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from teamcore import coerce_engine, create_tables
+from teamcore import coerce_engine
+from teamcore.schema import ensure
 
 from .jobs import Job
+from .schema import TRACKER
 
 metadata = MetaData()
 applications = Table(
@@ -43,7 +45,7 @@ def _now() -> str:
 class Tracker:
     def __init__(self, database: Engine | str | Path | None = None) -> None:
         self.engine, self._owned = coerce_engine(database)
-        create_tables(metadata, self.engine)
+        ensure(self.engine, TRACKER)
 
     def close(self) -> None:
         if self._owned:
