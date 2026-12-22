@@ -99,7 +99,7 @@ def test_checker_catches_inventions(profile: Profile) -> None:
             },
             {"role_id": "ghost", "bullets": []},  # type: ignore[list-item]
         ],
-        skills=["Python", "Go"],
+        skills=["Python", "Go", "python ", "Postgre-SQL"],
         project_ids=["nope"],
     )
     problems = " | ".join(check_cv(cv, profile, job))
@@ -111,9 +111,13 @@ def test_checker_catches_inventions(profile: Profile) -> None:
         "unknown role ghost",
         "northwind bullet 4: cites ['brightcart.3'] from another role",
         "'Go' is not in the profile",
+        "'Postgre-SQL' is not in the profile",
         "unknown project nope",
     ]:
         assert expected in problems, expected
+    cpp = profile.model_copy(update={"skills": ["C++"]})
+    sharp = " | ".join(check_cv(cv.model_copy(update={"skills": ["C#"]}), cpp, job))
+    assert "'C#' is not in the profile" in sharp
     letter = CoverLetter(
         paragraphs=[
             Line(text="I love Acme Freight and want this role.", fact_ids=["northwind"]),

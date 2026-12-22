@@ -19,7 +19,7 @@ import re
 from pydantic import BaseModel, Field
 
 from .jobs import Job
-from .profile import Profile, slug
+from .profile import Profile
 
 
 class Line(BaseModel):
@@ -185,6 +185,10 @@ def check_line(
     return problems
 
 
+def _skill_key(skill: str) -> str:
+    return " ".join(skill.lower().split())
+
+
 def check_cv(cv: TailoredCV, profile: Profile, job: Job) -> list[str]:
     facts = profile.facts()
     forbidden = job_only_terms(job, profile)
@@ -202,9 +206,10 @@ def check_cv(cv: TailoredCV, profile: Profile, job: Job) -> list[str]:
             elsewhere = [f for f in bullet.fact_ids if f.split(".")[0] in roles - {section.role_id}]
             if elsewhere:
                 problems.append(f"{label}: cites {elsewhere} from another role")
-    known_skills = {slug(s) for s in profile.skills}
+    # Compared as written, not as slugs: "C#" and "C++" share the slug "c".
+    known_skills = {_skill_key(s) for s in profile.skills}
     for skill in cv.skills:
-        if slug(skill) not in known_skills:
+        if _skill_key(skill) not in known_skills:
             problems.append(f"skill {skill!r} is not in the profile")
     known_projects = {p.id for p in profile.projects}
     problems += [f"unknown project {p}" for p in cv.project_ids if p not in known_projects]
