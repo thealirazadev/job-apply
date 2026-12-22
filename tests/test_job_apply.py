@@ -346,13 +346,14 @@ def test_cli(
         LLMSettings, "build", lambda self: ScriptedLLM({k: list(v) for k, v in mock.items()})
     )
     single = tmp_path / "jobs.json"
-    single.write_text(json.dumps([case("ready-first-time")["input"]["job"]]))
+    job = {**case("ready-first-time")["input"]["job"], "apply_email": "jobs@acme.test"}
+    single.write_text(json.dumps([job]))
     assert cli.main(["run", str(PROFILE), "--jobs", str(single)]) == 0
     assert "awaiting_approval" in capsys.readouterr().out
     assert cli.main(["review"]) == 0
     out = capsys.readouterr().out
     request_id = out.split()[1]
-    assert "Northwind Logistics" in out
+    assert "Northwind Logistics" in out and "Emailed to jobs@acme.test" in out
     assert cli.main(["approve", request_id, "--by", "sam"]) == 0
     assert cli.main(["submit", str(PROFILE)]) == 0
     assert "submitted" in capsys.readouterr().out

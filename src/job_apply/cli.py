@@ -131,7 +131,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "review":
             for r in approvals.list_requests("job_application", ApprovalStatus.PENDING):
                 app = Application.model_validate(r.payload)
-                print(f"== {r.id}  {r.subject}\n{app.url}\n")
+                print(f"== {r.id}  {r.subject}\n{app.url}")
+                if app.apply_email:
+                    print(f"Emailed to {app.apply_email}")
+                print()
                 print(f"{app.cv_markdown}\n---\n{app.cover_letter}")
         elif args.command in ("approve", "reject"):
             approvals.decide(
