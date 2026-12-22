@@ -78,7 +78,7 @@ class EmailSubmitter:
         self.smtp = smtp
         self.fallback = fallback
 
-    def message(self, application: Application) -> EmailMessage:
+    def _headers(self, application: Application) -> EmailMessage:
         if not application.apply_email:
             raise ValueError(f"{application.job_id} has no application email")
         message = EmailMessage()
@@ -87,6 +87,16 @@ class EmailSubmitter:
         message["Subject"] = f"Application: {application.title}"
         message["Date"] = formatdate(localtime=False, usegmt=True)
         message["Message-ID"] = make_msgid(domain=self.profile.email.rpartition("@")[2] or None)
+        return message
+
+    def check(self, application: Application) -> None:
+        """Raise ValueError when this application can't be emailed (no address and no fallback,
+        or a title or address that can't go in a header), before its approval is used."""
+        if application.apply_email or self.fallback is None:
+            self._headers(application)
+
+    def message(self, application: Application) -> EmailMessage:
+        message = self._headers(application)
         message.set_content(application.cover_letter)
         for name, data in documents(application, self.profile.name).items():
             message.add_attachment(data, maintype="application", subtype="pdf", filename=name)
@@ -119,6 +129,14 @@ def submit_approved(
             report.held[request.id] = "already submitted"
             continue
         with tracer.span("submit", job_id=application.job_id, approval_id=request.id):
+            # A package the submitter can't send keeps its approval and stays unsubmitted.
+            check = getattr(submitter, "check", None)
+            try:
+                if check is not None:
+                    check(application)
+            except ValueError as exc:
+                report.held[request.id] = f"cannot be submitted: {exc}"
+                continue
             try:
                 approvals.consume(request.id, application)
             except NotApproved as exc:

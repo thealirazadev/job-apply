@@ -303,6 +303,36 @@ def test_email_submitter_message(profile: Profile) -> None:
         )
 
 
+async def test_a_package_that_cannot_be_emailed_keeps_its_approval(
+    profile: Profile, stores
+) -> None:  # type: ignore[no-untyped-def]
+    tracker, approvals = stores
+    mock = case("ready-first-time")["input"]["mock"]
+    team = JobTeam(
+        ScriptedLLM({k: list(v) * 2 for k, v in mock.items()}), profile, tracker, approvals
+    )
+    broken = acme().model_copy(
+        update={"title": "Engineer\nBcc: x@evil.test", "apply_email": "jobs@acme.test"}
+    )
+    no_address = acme().model_copy(update={"id": "no-address"})
+    ids = []
+    for job in (broken, no_address):
+        prepared = await team.prepare(job)
+        assert prepared.approval_id
+        approvals.decide(prepared.approval_id, approved=True, by="sam")
+        ids.append(prepared.approval_id)
+
+    class Mailer(EmailSubmitter):
+        def submit(self, application: Application) -> str:
+            raise AssertionError("must not be called")
+
+    report = submit_approved(approvals, tracker, Mailer(profile, SMTPClient("h", 587)))
+    assert set(report.held) == set(ids) and report.submitted == report.failed == {}
+    assert all("cannot be submitted" in reason for reason in report.held.values())
+    assert all(approvals.get(i).consumed_at is None for i in ids)
+    assert not tracker.submitted(broken.id) and not tracker.submitted(no_address.id)
+
+
 def test_roles_without_an_address_get_a_packet(profile: Profile, tmp_path: Path) -> None:
     app = Application(
         job_id="j",
