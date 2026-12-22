@@ -112,9 +112,8 @@ def submit_approved(
 ) -> SubmitReport:
     tracer = tracer or Tracer(service="job-apply")
     report = SubmitReport()
-    for request in approvals.list_requests("job_application", ApprovalStatus.APPROVED):
-        if request.consumed_at is not None:
-            continue
+    waiting = approvals.list_requests("job_application", ApprovalStatus.APPROVED, unused=True)
+    for request in waiting:
         application = Application.model_validate(request.payload)
         if tracker.submitted(application.job_id):
             report.held[request.id] = "already submitted"
