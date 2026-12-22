@@ -32,6 +32,9 @@ flowchart LR
 - **Titles, employers and dates come from the profile.** The model never writes them.
 - **One revision.** The recruiter reviewer can ask for one rewrite. A package that still fails the
   checker is parked as `needs_edits` with its problems listed for you.
+- **Failures are recorded, not retried blindly.** A job the model couldn't be reached for is
+  `model_unavailable` and the next run tries it again; one whose output stayed invalid or that
+  used up its call budget is `failed` and waits for you, so it doesn't cost calls on every run.
 - **Approval, then one submission.** The approval binds to the exact package. Submission is plain
   code that runs once per job; a second approval for the same job is held.
 - **No bots on applicant-tracking forms.** The default submitter writes a packet (CV and cover
