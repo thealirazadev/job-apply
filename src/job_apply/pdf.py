@@ -66,31 +66,34 @@ class _Document(FPDF):
         folded = "".join(c for c in folded if not unicodedata.combining(c))
         return "".join(c if ord(c) < 256 else "?" for c in folded)
 
+    def rich(self, text: str, size: float) -> None:
+        """``text`` with its ``**bold**`` spans, wrapped to the left margin. fpdf2's own markdown
+        is not used: it also reads ``__``, ``--``, ``~~`` and ``[text](url)``, which would drop
+        characters from the approved text (``__init__``) or ask for an italic font that a custom
+        font doesn't have."""
+        parts = self.text_for(text).split("**")
+        if len(parts) % 2 == 0:  # an unmatched marker is text, not the start of bold
+            parts[-2:] = ["**".join(parts[-2:])]
+        for index, part in enumerate(parts):
+            self.set_font(self.family, "B" if index % 2 else "", size)
+            self.write(size * 0.5, part)
+        self.ln(size * 0.5)
+
     def write_line(self, text: str, size: float, style: str = "", gap: float = 1.5) -> None:
-        self.set_font(self.family, style, size)
-        markdown = not style and "**" in text
-        self.multi_cell(
-            0,
-            size * 0.5,
-            self.text_for(text),
-            markdown=markdown,
-            new_x=XPos.LMARGIN,
-            new_y=YPos.NEXT,
-        )
+        if not style and "**" in text:
+            self.rich(text, size)
+        else:
+            self.set_font(self.family, style, size)
+            self.multi_cell(0, size * 0.5, self.text_for(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         self.ln(gap)
 
     def bullet(self, text: str, size: float) -> None:
         self.set_font(self.family, "", size)
-        indent = 5
-        self.cell(indent, size * 0.5, "-")
-        self.multi_cell(
-            0,
-            size * 0.5,
-            self.text_for(text),
-            markdown="**" in text,
-            new_x=XPos.LMARGIN,
-            new_y=YPos.NEXT,
-        )
+        self.cell(5, size * 0.5, "-")
+        margin = self.l_margin
+        self.set_left_margin(self.get_x())  # wrapped lines line up with the text, not the dash
+        self.rich(text, size)
+        self.set_left_margin(margin)
         self.ln(0.8)
 
 

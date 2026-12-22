@@ -120,6 +120,16 @@ def test_cv_pdf_carries_the_approved_text() -> None:
     assert PdfReader(io.BytesIO(pdf)).metadata.title == "CV"  # type: ignore[union-attr]
 
 
+@pytest.mark.parametrize("font", [None, DEJAVU])
+def test_pdf_shows_markup_characters_as_written(font: Path | None) -> None:
+    if font and not font.exists():
+        pytest.skip("DejaVu Sans not installed")
+    line = r"**queuewatch**: reads __init__ files, CI--CD, ~~x~~, C:\dir and [docs](https://x.y)"
+    text = text_of(markdown_pdf(f"# Ana\n- {line}\n{line} **", title="t", author="a", font=font))
+    expected = line.replace("**", "")
+    assert text.count(expected) == 2 and f"{expected} **" in text
+
+
 def test_characters_the_core_font_lacks_do_not_fail() -> None:
     text = text_of(markdown_pdf("# 王小明\nZoë", title="t", author="a"))
     assert "Zoë" in text and "?" in text
